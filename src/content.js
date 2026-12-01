@@ -19,10 +19,7 @@
     }));
     const pdfUrl = Cnki.findArticlePdf(url, links);
     if (!pdfUrl) throw new Error('这篇文章未找到可读取的 PDF 下载入口');
-    const metaTitle = document.querySelector('meta[name="citation_title"]')?.content;
-    const heading = document.querySelector('h1')?.textContent?.trim();
-    const title = Cnki.pickArticleTitle(metaTitle, document.title, heading);
-    return { url, pdfUrl, title };
+    return { url, pdfUrl, ...Cnki.readArticleMetadata(document) };
   }
 
   function inspectMessage(message, _sender, respond) {

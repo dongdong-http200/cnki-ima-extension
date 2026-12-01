@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { isCnkiArticleUrl } = require('../src/cnki.js');
+const Cnki = require('../src/cnki.js');
 const { normalizeWebUrl } = require('../src/ima.js');
 const { normalizeLayout, fileSuffix } = require('../src/webpage-pdf.js');
 
@@ -16,7 +16,7 @@ const start = {
 };
 
 function makeWorker({ saved = {}, download = async () => new ArrayBuffer(1), print = async () => new ArrayBuffer(1),
-  loadedArticleUrl = articleUrl, tabUrl = 'https://example.org/article' } = {}) {
+  loadedArticleUrl = articleUrl, tabUrl = 'https://example.org/article', articleMetadata = {} } = {}) {
   const ongoingTimers = new Set();
   const uploads = [];
   const imports = [];
@@ -26,7 +26,7 @@ function makeWorker({ saved = {}, download = async () => new ArrayBuffer(1), pri
     tabs: {
       onRemoved: { addListener() {} },
       get: async () => ({ url: tabUrl }),
-      sendMessage: async () => ({ ok: true, article: { title: start.title, url: loadedArticleUrl, pdfUrl } }),
+      sendMessage: async () => ({ ok: true, article: { title: start.title, url: loadedArticleUrl, pdfUrl, ...articleMetadata } }),
     },
     action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
     runtime: {
@@ -43,7 +43,7 @@ function makeWorker({ saved = {}, download = async () => new ArrayBuffer(1), pri
     },
   };
   vm.runInNewContext(source, {
-    chrome, crypto: globalThis.crypto, importScripts() {}, Cnki: { isCnkiArticleUrl },
+    chrome, crypto: globalThis.crypto, importScripts() {}, Cnki,
     Pdf: { downloadPdf: async () => { calls.push('download'); return download(); } },
     WebpagePdf: { normalizeLayout, fileSuffix, printTab: async (tabId, url, { layout }) => {
       calls.push(['print', tabId, url, layout]);
@@ -82,8 +82,17 @@ test('acknowledges a confirmed location and completes independently of its popup
   assert.equal(worker.uploads.length, 1);
   assert.equal(worker.uploads[0].folderId, 'folder');
   assert.equal(worker.uploads[0].knowledgeBaseId, 'library');
+  assert.equal(worker.uploads[0].fileName, '例文.pdf');
   assert.equal(await worker.readStatus(2), undefined);
   assert.equal(worker.saved['upload:1'].pageUrl, undefined);
+});
+
+test('passes the bibliographic filename to the IMA upload for a CNKI PDF', async () => {
+  const worker = makeWorker({ articleMetadata: { title: '例文', authors: ['王明'], year: '2025', journal: '经济研究' } });
+  await worker.request(start);
+  await settle();
+  assert.equal((await worker.readStatus()).state, 'success');
+  assert.equal(worker.uploads[0].fileName, '王明_2025_经济研究_例文.pdf');
 });
 
 test('a restarted service worker reports interrupted work and never replays writes', async () => {
