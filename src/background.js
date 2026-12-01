@@ -27,9 +27,9 @@ async function inspectArticle(tabId) {
   return result.article;
 }
 
-function fileNameFor(title, layout) {
-  const safe = title.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 160);
-  return layout ? `${safe || '网页'}${WebpagePdf.fileSuffix(layout)}.pdf` : `${safe || '知网论文'}.pdf`;
+function webpageFileName(title, layout) {
+  const safe = Cnki.safePdfNamePart(title).slice(0, 160);
+  return `${safe || '网页'}${WebpagePdf.fileSuffix(layout)}.pdf`;
 }
 
 function showBadge(tabId, state) {
@@ -96,7 +96,7 @@ async function runUpload(job) {
     const source = kind === 'pdf' ? await inspectArticle(tabId) : await chrome.tabs.get(tabId);
     const currentUrl = kind === 'pdf' ? source.url : Ima.normalizeWebUrl(source.url);
     if (currentUrl !== job.pageUrl) throw new Error('当前页面已切换，请重新打开扩展。');
-    const item = linkJob ? currentUrl : fileNameFor(webpageJob ? job.record.title : source.title, layout);
+    const item = linkJob ? currentUrl : webpageJob ? webpageFileName(job.record.title, layout) : Cnki.articlePdfFileName(source);
     const key = JSON.stringify([knowledgeBaseId, folderId, linkJob, item]);
     if (activeFiles.has(key)) {
       throw new Error(linkJob ? '同一链接正在导入该位置，请等待完成。' : '同一份 PDF 正在上传到该位置，请等待完成。');
