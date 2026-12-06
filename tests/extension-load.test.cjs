@@ -4,6 +4,19 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
+test('Edge can find the declared toolbar and management icons at their specified sizes', () => {
+  const root = path.resolve(__dirname, '..');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  for (const icons of [manifest.icons, manifest.action.default_icon]) {
+    for (const [size, file] of Object.entries(icons)) {
+      const png = fs.readFileSync(path.join(root, file));
+      assert.equal(png.subarray(12, 16).toString(), 'IHDR');
+      assert.equal(png.readUInt32BE(16), Number(size));
+      assert.equal(png.readUInt32BE(20), Number(size));
+    }
+  }
+});
+
 test('MV3 service worker loads all scripts in the declared order', () => {
   const root = path.resolve(__dirname, '..');
   const listeners = [];
