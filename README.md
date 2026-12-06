@@ -1,4 +1,4 @@
-# 网页与知网 PDF 入 ima
+# 知网PDF和网页入ima
 
 这是一个独立的 Microsoft Edge 扩展，可以把网页转成 PDF 或以链接保存到所选腾讯 ima 知识库及文件夹。知网单篇文章详情页还可以上传你有权下载的原始 PDF。
 
@@ -14,6 +14,10 @@
 4. 打开扩展的“设置”，从 [腾讯 ima 官方接口页面](https://ima.qq.com/agent-interface)获取你自己的 Client ID 和 API Key，填入并点击“保存并测试连接”。不要把这些凭证发给别人或提交到 GitHub。
 
 GitHub 的“Code → Download ZIP”也可以安装：解压后选择其中包含 `manifest.json` 的项目文件夹。GitHub 下载链接本身不能让 Edge 一键安装；商店式安装需要另行上架 Microsoft Edge 扩展商店。
+
+### 更新已加载的扩展
+
+下载并解压新版安装包，把新版文件复制到 Edge 原来加载的扩展目录。然后在 `edge://extensions/` 点击该扩展卡片的“重新加载”。保持原目录路径，可以继续使用原来的 ima 配置。若知网页面已在浏览器中打开，刷新页面后再使用扩展。
 
 ## 使用
 

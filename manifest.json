@@ -1,8 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "网页与知网 PDF 入 ima",
+  "name": "知网PDF和网页入ima",
   "version": "0.4.0",
   "description": "将网页转为 PDF，或将网页链接及知网原始 PDF 保存到所选 ima 知识库及文件夹",
+  "icons": {
+    "16": "icons/ima-16.png",
+    "32": "icons/ima-32.png",
+    "48": "icons/ima-48.png",
+    "128": "icons/ima-128.png"
+  },
   "permissions": ["storage", "activeTab", "scripting", "declarativeNetRequest", "cookies", "debugger"],
   "host_permissions": [
     "https://*.cnki.net/*",
@@ -15,6 +21,13 @@
     "js": ["src/cnki.js", "src/transfer.js", "src/page-content.js", "src/content.js"],
     "run_at": "document_idle"
   }],
-  "action": { "default_title": "网页与知网 PDF 入 ima", "default_popup": "popup/popup.html" },
+  "action": {
+    "default_title": "知网PDF和网页入ima",
+    "default_icon": {
+      "16": "icons/ima-16.png",
+      "32": "icons/ima-32.png"
+    },
+    "default_popup": "popup/popup.html"
+  },
   "options_page": "options/options.html"
 }
