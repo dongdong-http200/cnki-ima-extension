@@ -1,18 +1,20 @@
 const API_BASE = 'https://ima.qq.com/openapi/wiki/v1/';
 const PERMISSION_DENIED = new Set([403, 110030, 220030]);
+const PERMISSION_CHECK_FILE = 'cnki-ima-permission-check.pdf';
 
-function normalizeLibrary(row, access, fallbackId) {
+function normalizeLibrary(row, fallbackId) {
   const id = [row?.id, row?.kb_id, row?.knowledge_base_id, fallbackId]
     .find(value => typeof value === 'string' && value.trim());
   const name = [row?.name, row?.kb_name].find(value => typeof value === 'string' && value.trim());
   if (!id || !name) return null;
-  const role = typeof row?.role_type === 'string' ? row.role_type.trim() : '';
-  return { id, name: name.trim(), access, ...(role ? { role } : {}) };
+  return { id, name: name.trim() };
 }
 
 function libraryPermissionError(code, detail) {
   const reason = typeof detail === 'string' && detail.trim() ? ` ${detail.trim()}` : '';
-  return new Error(`ima 拒绝此知识库操作（代码 ${code}）。请核对所选知识库及文件夹的权限。${reason}`);
+  const error = new Error(`ima 拒绝此知识库操作（代码 ${code}）。请核对所选知识库及文件夹的权限。${reason}`);
+  error.code = Number(code);
+  return error;
 }
 
 function normalizeWebUrl(value) {
@@ -91,28 +93,19 @@ function createImaClient(credentials, fetchImpl = fetch) {
       listLibraryPages('get_addable_knowledge_base_list', 'addable_knowledge_base_list', 50),
       listLibraryPages('search_knowledge_base', 'info_list', 20, { query: '' }),
     ]);
-    const libraries = new Map();
-    for (const row of addable.value ?? []) {
-      const library = normalizeLibrary(row, 'confirmed');
-      if (library) libraries.set(library.id, library);
-    }
-    for (const row of visible.value ?? []) {
-      const library = normalizeLibrary(row, 'verify');
-      if (!library) continue;
-      const confirmed = libraries.get(library.id);
-      libraries.set(library.id, confirmed ? { ...library, ...confirmed } : library);
-    }
-    if (!libraries.size) {
+    const confirmed = (addable.value ?? []).map(row => normalizeLibrary(row)).filter(Boolean);
+    const visibleRows = visible.value ?? [];
+    if (!confirmed.length && !visibleRows.length) {
       if (addable.status === 'rejected') throw addable.reason;
       if (visible.status === 'rejected') throw visible.reason;
     }
-    return [...libraries.values()];
+    return writableLibraries(visibleRows.map(row => normalizeLibrary(row)).filter(Boolean), confirmed);
   }
 
   async function searchLibraries(query) {
     if (typeof query !== 'string' || !query.trim()) throw new Error('请输入知识库名称。');
     const rows = await listLibraryPages('search_knowledge_base', 'info_list', 20, { query: query.trim() });
-    return rows.map(row => normalizeLibrary(row, 'verify')).filter(Boolean);
+    return writableLibraries(rows.map(row => normalizeLibrary(row)).filter(Boolean));
   }
 
   async function lookupLibrary(value) {
@@ -120,9 +113,40 @@ function createImaClient(credentials, fetchImpl = fetch) {
     if (!id || id.length > 512 || /\s/u.test(id)) throw new Error('请输入有效的 OpenAPI 知识库 ID。');
     const { infos } = await request('get_knowledge_base', { ids: [id] });
     const row = infos && Object.hasOwn(infos, id) ? infos[id] : null;
-    const library = normalizeLibrary(row, 'verify', id);
+    const library = normalizeLibrary(row, id);
     if (!library || library.id !== id) throw new Error('ima 未返回该知识库，请核对 OpenAPI ID 和访问权限。');
+    await hasRepeatedPdf(PERMISSION_CHECK_FILE, id);
     return library;
+  }
+
+  async function writableLibraries(candidates, confirmed = []) {
+    const allowed = new Map(confirmed.map(library => [library.id, library]));
+    const unique = new Map(candidates.map(library => [library.id, library]));
+    const unchecked = [...unique.values()].filter(library => !allowed.has(library.id));
+    let firstError;
+    for (let offset = 0; offset < unchecked.length; offset += 5) {
+      const batch = unchecked.slice(offset, offset + 5);
+      const checks = await Promise.allSettled(batch.map(library => hasRepeatedPdf(PERMISSION_CHECK_FILE, library.id)));
+      for (const [index, check] of checks.entries()) {
+        const library = batch[index];
+        if (check.status === 'fulfilled') allowed.set(library.id, library);
+        else if (!PERMISSION_DENIED.has(check.reason?.code)) firstError ??= check.reason;
+      }
+    }
+    if (!allowed.size && firstError) throw firstError;
+    return [...allowed.values()];
+  }
+
+  async function hasRepeatedPdf(fileName, knowledgeBaseId, folderId) {
+    const { results } = await request('check_repeated_names', {
+      params: [{ name: fileName, media_type: 1 }], knowledge_base_id: knowledgeBaseId,
+      ...(folderId ? { folder_id: folderId } : {}),
+    });
+    if (!Array.isArray(results) || results.length !== 1 || results[0]?.name !== fileName ||
+        typeof results[0].is_repeated !== 'boolean') {
+      throw new Error('ima 未返回可靠的重名检查结果。');
+    }
+    return results[0].is_repeated;
   }
 
   async function listFolders(knowledgeBaseId) {
@@ -158,14 +182,9 @@ function createImaClient(credentials, fetchImpl = fetch) {
     if (!fileName?.toLowerCase().endsWith('.pdf')) throw new Error('PDF 文件名无效');
     if (!knowledgeBaseId) throw new Error('没有选择目标知识库');
     onStatus('正在检查知识库中是否已有同名文件');
-    const repeated = await request('check_repeated_names', {
-      params: [{ name: fileName, media_type: 1 }], knowledge_base_id: knowledgeBaseId,
-      ...(folderId ? { folder_id: folderId } : {}),
-    });
-    if (!Array.isArray(repeated.results) || repeated.results.length !== 1 || repeated.results[0].name !== fileName) {
-      throw new Error('ima 未返回可靠的重名检查结果，已停止上传');
+    if (await hasRepeatedPdf(fileName, knowledgeBaseId, folderId)) {
+      throw new Error('目标知识库已有同名 PDF，未重复上传');
     }
-    if (repeated.results?.some(item => item.is_repeated)) throw new Error('目标知识库已有同名 PDF，未重复上传');
 
     onStatus('正在创建 ima 文件');
     const created = await request('create_media', {

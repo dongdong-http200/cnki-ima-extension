@@ -177,6 +177,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     switch (message.action) {
       case 'inspectArticle': return inspectArticle(message.tabId);
+      case 'testConnection': return (await Ima.createImaClient({
+        clientId: message.clientId, apiKey: message.apiKey,
+      }).listLibraries()).length;
       case 'listLibraries': return Ima.createImaClient(await credentials()).listLibraries();
       case 'searchLibraries': return Ima.createImaClient(await credentials()).searchLibraries(message.query);
       case 'lookupLibrary': return Ima.createImaClient(await credentials()).lookupLibrary(message.id);

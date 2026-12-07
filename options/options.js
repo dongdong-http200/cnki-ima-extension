@@ -16,10 +16,10 @@ saveEl.addEventListener('click', async () => {
   saveEl.disabled = true;
   resultEl.textContent = '正在测试连接…';
   try {
-    const client = Ima.createImaClient({ clientId: imaClientId, apiKey: imaApiKey });
-    const libraries = await client.listLibraries();
+    const result = await chrome.runtime.sendMessage({ action: 'testConnection', clientId: imaClientId, apiKey: imaApiKey });
+    if (!result?.ok) throw new Error(result?.error || '扩展后台没有响应，请重新打开设置。');
     await chrome.storage.local.set({ imaClientId, imaApiKey });
-    resultEl.textContent = `连接成功，凭证已保存。已发现 ${libraries.length} 个知识库，保存时由 ima 校验写入权限。`;
+    resultEl.textContent = `连接成功，凭证已保存。可导入知识库 ${result.data} 个。`;
   } catch (error) {
     resultEl.textContent = `凭证未保存。${error.message}`;
   } finally {

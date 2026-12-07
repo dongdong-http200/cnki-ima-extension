@@ -120,7 +120,7 @@ test('reader layout submits only when selected and shows the matching PDF action
   assert.equal(requests.find(request => request.action === 'startUpload').layout, 'reader');
 });
 
-test('an unconfirmed shared library can be explicitly selected and keeps the chosen folder', async () => {
+test('only library names are displayed and a selected shared library keeps the chosen folder', async () => {
   const { elements, requests } = await openPopup({
     listLibraries: { ok: true, data: [
       { id: 'personal', name: '个人知识库' },
@@ -128,7 +128,7 @@ test('an unconfirmed shared library can be explicitly selected and keeps the cho
     ] },
   }, 'https://example.org/story');
   assert.equal(elements.library.value, '');
-  assert.equal(elements.library.options.find(option => option.value === 'shared=').textContent, '共享文献（自定义成员，待校验）');
+  assert.equal(elements.library.options.find(option => option.value === 'shared=').textContent, '共享文献');
   elements.library.value = 'shared=';
   await elements.library.listeners.change();
   assert.equal(elements.saveLink.disabled, true);
@@ -154,7 +154,7 @@ test('finding an extra library never writes or changes a selected location until
   await elements.findById.listeners.click();
   assert.equal(elements.library.value, 'library');
   assert.equal(elements.folder.value, 'folder');
-  assert.ok(elements.library.options.some(option => option.value === 'known-id=' && /ID/.test(option.textContent)));
+  assert.ok(elements.library.options.some(option => option.value === 'known-id=' && option.textContent === '其他库'));
   assert.deepEqual(requests.filter(r=>r.action==='lookupLibrary').map(r=>r.id), ['known-id=']);
   assert.equal(requests.some(r=>r.action==='startUpload'), false);
 });
@@ -212,13 +212,15 @@ test('tests new credentials before replacing the existing IMA settings', async (
   const chrome = { storage: { local: {
     get: async () => values,
     set: async record => { calls.push('save'); Object.assign(values, record); },
-  } } };
-  const Ima = { createImaClient: () => ({ listLibraries: async () => {
-    calls.push('test');
-    if (rejectCredentials) throw new Error('ima 认证失败（HTTP 401）');
-    return [{ name: '文献' }];
-  } }) };
-  loadScript('options/options.js', { document: { getElementById: id => elements[id] }, chrome, Ima });
+  } }, runtime: {
+    sendMessage: async message => {
+      assert.equal(message.action, 'testConnection');
+      assert.equal(message.clientId, 'new-id');
+      calls.push('test');
+      return rejectCredentials ? { ok: false, error: 'ima 认证失败（HTTP 401）' } : { ok: true, data: 1 };
+    },
+  } };
+  loadScript('options/options.js', { document: { getElementById: id => elements[id] }, chrome });
   await new Promise(resolve => setImmediate(resolve));
   elements.clientId.value = 'new-id';
   elements.apiKey.value = 'new-key';

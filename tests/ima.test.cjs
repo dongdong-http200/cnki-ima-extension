@@ -77,7 +77,7 @@ test('lists writable libraries and uploads PDF before registering it', async () 
     add_knowledge: { code: 0, data: { media_id: 'media1' } },
   };
   const client = createImaClient(credentials, fakeApi(responses, calls));
-  assert.deepEqual(await client.listLibraries(), [{ id: 'kb1', name: '文献', access: 'confirmed' }]);
+  assert.deepEqual(await client.listLibraries(), [{ id: 'kb1', name: '文献' }]);
   const uploads = [];
   const id = await client.uploadPdf({ buffer: bytes, fileName: '论文.pdf', knowledgeBaseId: 'kb1', cosUpload: async (...args) => { uploads.push(args); } });
   assert.equal(id, 'media1');
@@ -88,12 +88,23 @@ test('lists writable libraries and uploads PDF before registering it', async () 
   assert.equal(calls[0].headers['ima-openapi-apikey'], 'key');
 });
 
-test('merges addable and visible libraries by exact ID without depending on roles or library types', async () => {
+test('only returns libraries accepted by read-only access checks, even for new or unknown roles', async () => {
   const calls = [];
   const client = createImaClient(credentials, async (url, init) => {
     const action = url.split('/').pop();
     const body = JSON.parse(init.body);
     calls.push({ action, body });
+    if (action === 'check_repeated_names') {
+      const responses = {
+        subscribed: { code: 110030 },
+        blocked: { code: 220030 },
+        incomplete: { code: 0, data: { results: [] } },
+      };
+      const response = responses[body.knowledge_base_id] ?? {
+        code: 0, data: { results: [{ name: body.params[0].name, is_repeated: true }] },
+      };
+      return { ok: true, json: async () => response };
+    }
     const pages = body.cursor === '' ? {
       info_list: [
         { kb_id: 'own', kb_name: '同一自建库', role_type: '创建者' },
@@ -106,6 +117,8 @@ test('merges addable and visible libraries by exact ID without depending on role
         { kb_id: 'new-role', kb_name: '新版协作库', role_type: '外部编辑', base_type: '项目知识库' },
         { kb_id: 'unknown', kb_name: '角色未知' },
         { kb_id: 'same-name', kb_name: '合作文献', role_type: '协作者', base_type: '共享知识库' },
+        { kb_id: 'blocked', kb_name: '权限已撤销', role_type: '管理员' },
+        { kb_id: 'incomplete', kb_name: '暂无法核对' },
       ], is_end: true, next_cursor: 'unused',
     };
     const data = action === 'get_addable_knowledge_base_list' ?
@@ -113,29 +126,43 @@ test('merges addable and visible libraries by exact ID without depending on role
     return { ok: true, json: async () => ({ code: 0, data }) };
   });
   assert.deepEqual(await client.listLibraries(), [
-    { id: 'own', name: '个人知识库', role: '创建者', access: 'confirmed' },
-    { id: 'verified=', name: '已授权团队库', access: 'confirmed' },
-    { id: 'shared=', name: '合作文献', role: '协作者', access: 'verify' },
-    { id: 'subscribed', name: '订阅文献', role: '普通成员', access: 'verify' },
-    { id: 'admin', name: '另一共享库', role: '管理员', access: 'verify' },
-    { id: 'new-role', name: '新版协作库', role: '外部编辑', access: 'verify' },
-    { id: 'unknown', name: '角色未知', access: 'verify' },
-    { id: 'same-name', name: '合作文献', role: '协作者', access: 'verify' },
+    { id: 'own', name: '个人知识库' },
+    { id: 'verified=', name: '已授权团队库' },
+    { id: 'shared=', name: '合作文献' },
+    { id: 'admin', name: '另一共享库' },
+    { id: 'new-role', name: '新版协作库' },
+    { id: 'unknown', name: '角色未知' },
+    { id: 'same-name', name: '合作文献' },
   ]);
   assert.deepEqual(calls.filter(c => c.action === 'search_knowledge_base').map(c => c.body), [
     { query: '', cursor: '', limit: 20 }, { query: '', cursor: 'more', limit: 20 },
   ]);
+  assert.deepEqual(new Set(calls.map(c => c.action)), new Set([
+    'get_addable_knowledge_base_list', 'search_knowledge_base', 'check_repeated_names',
+  ]));
+  assert.ok(calls.filter(c => c.action === 'check_repeated_names').every(c => !c.body.folder_id));
 });
 
 test('can find a library omitted from both default lists by name or exact OpenAPI ID', async () => {
   const calls = [];
   const id = 'external-id=';
-  const client = createImaClient(credentials, fakeApi({
-    search_knowledge_base: { code: 0, data: { is_end: true, info_list: [{ kb_id: id, kb_name: '额外项目库' }] } },
-    get_knowledge_base: { code: 0, data: { infos: { [id]: { name: '额外项目库' } } } },
-  }, calls));
-  assert.deepEqual(await client.searchLibraries(' 额外项目库 '), [{ id, name: '额外项目库', access: 'verify' }]);
-  assert.deepEqual(await client.lookupLibrary(id), { id, name: '额外项目库', access: 'verify' });
+  const client = createImaClient(credentials, async (url, init) => {
+    const body = JSON.parse(init.body);
+    if (url.endsWith('check_repeated_names')) {
+      return { ok: true, json: async () => body.knowledge_base_id === 'blocked=' ? { code: 220030 } : {
+        code: 0, data: { results: [{ name: body.params[0].name, is_repeated: false }] },
+      } };
+    }
+    return fakeApi({
+      search_knowledge_base: { code: 0, data: { is_end: true, info_list: [
+        { kb_id: id, kb_name: '额外项目库' }, { kb_id: 'blocked=', kb_name: '只读库' },
+      ] } },
+      get_knowledge_base: { code: 0, data: { infos: { [id]: { name: '额外项目库' }, 'blocked=': { name: '只读库' } } } },
+    }, calls)(url, init);
+  });
+  assert.deepEqual(await client.searchLibraries(' 额外项目库 '), [{ id, name: '额外项目库' }]);
+  assert.deepEqual(await client.lookupLibrary(id), { id, name: '额外项目库' });
+  await assert.rejects(client.lookupLibrary('blocked='), /220030/);
   await assert.rejects(client.lookupLibrary('unavailable='), /ima 未返回该知识库/);
   assert.deepEqual(calls[0].body, { query: '额外项目库', cursor: '', limit: 20 });
   assert.deepEqual(calls[1].body, { ids: [id] });
@@ -146,14 +173,15 @@ test('uses the other discovery endpoint if one side is unavailable or returns an
   const responses = {
     get_addable_knowledge_base_list: { code: 0, data: { addable_knowledge_base_list: [], is_end: false } },
     search_knowledge_base: { code: 0, data: { is_end: true, info_list: [{ kb_id: 'visible', kb_name: '个人库' }] } },
+    check_repeated_names: { code: 0, data: { results: [{ name: 'cnki-ima-permission-check.pdf', is_repeated: false }] } },
   };
   const client = createImaClient(credentials, fakeApi(responses, calls));
-  assert.deepEqual(await client.listLibraries(), [{ id: 'visible', name: '个人库', access: 'verify' }]);
+  assert.deepEqual(await client.listLibraries(), [{ id: 'visible', name: '个人库' }]);
   responses.get_addable_knowledge_base_list = { code: 0, data: {
     addable_knowledge_base_list: [{ id: 'w', name: '确认库' }], is_end: true,
   } };
   responses.search_knowledge_base = { code: 110030 };
-  assert.deepEqual(await client.listLibraries(), [{ id: 'w', name: '确认库', access: 'confirmed' }]);
+  assert.deepEqual(await client.listLibraries(), [{ id: 'w', name: '确认库' }]);
 });
 
 test('server permission errors stop shared uploads and stay attached to the selected library', async () => {

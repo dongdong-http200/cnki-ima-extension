@@ -53,19 +53,11 @@ async function call(action, fields = {}) {
 function addLibraryOptions(libraries) {
   const selected = libraryEl.value;
   for (const library of libraries) {
-    const previous = librariesById.get(library.id);
-    const access = previous?.access === 'confirmed' ? previous.access : library.access;
-    librariesById.set(library.id, { ...previous, ...library, access });
+    librariesById.set(library.id, library);
   }
   const choices = [...librariesById.values()];
-  const names = new Map();
-  for (const { name } of choices) names.set(name, (names.get(name) || 0) + 1);
   libraryEl.replaceChildren(new Option('请选择知识库', ''));
-  for (const { id, name, access, role } of choices) {
-    const suffix = names.get(name) > 1 ? ` · ID ${id.slice(-8)}` : '';
-    const indicator = access === 'verify' ? `（${role ? role + '，' : ''}待校验）` : '';
-    libraryEl.add(new Option(name + suffix + indicator, id));
-  }
+  for (const { id, name } of choices) libraryEl.add(new Option(name, id));
   if (librariesById.has(selected)) libraryEl.value = selected;
   librariesReady = Boolean(choices.length);
 }
@@ -79,7 +71,7 @@ async function findLibrary(byId) {
   try {
     const libraries = byId ? [await call('lookupLibrary', { id: query })] :
       await call('searchLibraries', { query });
-    if (!libraries.length) throw new Error('ima 未找到该知识库，可试用 OpenAPI 知识库 ID。');
+    if (!libraries.length) throw new Error('未找到可导入的知识库，可试用 OpenAPI 知识库 ID。');
     addLibraryOptions(libraries);
     libraryMessageEl.textContent = `找到 ${libraries.length} 个知识库，可在目标列表中选择。`;
   } catch (error) {
@@ -154,7 +146,7 @@ async function init() {
   try {
     const libraries = await call('listLibraries');
     addLibraryOptions(libraries);
-    if (!librariesReady) libraryMessageEl.textContent = '列表没有可见的知识库，可按名称或 OpenAPI ID 查找。';
+    if (!librariesReady) libraryMessageEl.textContent = '未找到可导入的知识库，可按名称或 OpenAPI ID 查找。';
     const retry = currentJob && currentJob.state !== 'success' && libraries.some(library => library.id === currentJob.knowledgeBaseId);
     if (!libraryEl.value) {
       if (retry) libraryEl.value = currentJob.knowledgeBaseId;
