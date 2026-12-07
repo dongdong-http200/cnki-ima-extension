@@ -9,6 +9,14 @@ main { padding: 16px; }
 label { display: block; margin: 12px 0 6px; }
 select, .save-actions button { width: 100%; min-height: 38px; border-radius: 7px; font: inherit; }
 select { padding: 6px 8px; border: 1px solid #cad4e2; background: #fff; }
+.library-search { margin-top: 7px; color: #3e536b; font-size: 12px; }
+.library-search summary { cursor: pointer; }
+.library-search label { margin-top: 7px; }
+.library-search input { width: 100%; padding: 6px 8px; border: 1px solid #cad4e2; border-radius: 7px; font: inherit; }
+.library-search-actions { display: flex; gap: 8px; margin-top: 6px; }
+.library-search-actions button { padding: 4px 8px; border: 1px solid #cad4e2; border-radius: 6px; background: #fff; color: inherit; font: inherit; cursor: pointer; }
+.library-search-actions button:disabled { opacity: .55; cursor: default; }
+#libraryMessage:not(:empty) { margin-top: 5px; }
 .save-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 16px; }
 .save-actions button { border: 1px solid #1769aa; background: #1769aa; color: #fff; font-weight: 600; cursor: pointer; }
 #upload { grid-column: 1 / -1; }

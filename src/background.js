@@ -178,6 +178,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     switch (message.action) {
       case 'inspectArticle': return inspectArticle(message.tabId);
       case 'listLibraries': return Ima.createImaClient(await credentials()).listLibraries();
+      case 'searchLibraries': return Ima.createImaClient(await credentials()).searchLibraries(message.query);
+      case 'lookupLibrary': return Ima.createImaClient(await credentials()).lookupLibrary(message.id);
       case 'listFolders': return Ima.createImaClient(await credentials()).listFolders(message.knowledgeBaseId);
       case 'getUploadStatus': return getUploadStatus(message.tabId);
       case 'startUpload': return startUpload(message);

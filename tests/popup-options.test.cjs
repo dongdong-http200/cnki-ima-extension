@@ -24,7 +24,11 @@ async function openPopup(overrides = {}, url = 'https://kns.cnki.net/kcms2/artic
     replaceChildren(...options) { this.options = options; this.value = options[0]?.value || ''; }
     add(option) { this.options.push(option); }
   }
-  const elements = Object.fromEntries(['article', 'pdfNote', 'library', 'folder', 'pdfLayout', 'upload', 'savePagePdf', 'saveLink', 'status', 'settings'].map(id => [id, new PopupElement()]));
+  const elements = Object.fromEntries([
+    'article', 'pdfNote', 'library', 'libraryQuery', 'findByName', 'findById', 'libraryMessage',
+    'folder', 'pdfLayout', 'upload', 'savePagePdf', 'saveLink', 'status', 'settings',
+  ].map(id => [id, new PopupElement()]));
+  elements.libraryQuery.value = '';
   elements.pdfLayout.value = 'fit';
   const requests = [];
   let storageListener;
@@ -114,6 +118,55 @@ test('reader layout submits only when selected and shows the matching PDF action
   elements.folder.listeners.change();
   await elements.savePagePdf.listeners.click();
   assert.equal(requests.find(request => request.action === 'startUpload').layout, 'reader');
+});
+
+test('an unconfirmed shared library can be explicitly selected and keeps the chosen folder', async () => {
+  const { elements, requests } = await openPopup({
+    listLibraries: { ok: true, data: [
+      { id: 'personal', name: '个人知识库' },
+      { id: 'shared=', name: '共享文献', role: '自定义成员', access: 'verify' },
+    ] },
+  }, 'https://example.org/story');
+  assert.equal(elements.library.value, '');
+  assert.equal(elements.library.options.find(option => option.value === 'shared=').textContent, '共享文献（自定义成员，待校验）');
+  elements.library.value = 'shared=';
+  await elements.library.listeners.change();
+  assert.equal(elements.saveLink.disabled, true);
+  elements.folder.value = 'folder';
+  elements.folder.listeners.change();
+  await elements.saveLink.listeners.click();
+  const job = requests.find(request => request.action === 'startUpload');
+  assert.equal(job.knowledgeBaseId, 'shared=');
+  assert.equal(job.folderId, 'folder');
+});
+
+test('finding an extra library never writes or changes a selected location until the user acts', async () => {
+  const { elements, requests } = await openPopup({
+    searchLibraries: { ok: true, data: [{ id: 'group-a=', name: '其他库', access: 'verify' }] },
+    lookupLibrary: { ok: true, data: { id: 'known-id=', name: '其他库', access: 'verify' } },
+  }, 'https://example.org/story');
+  elements.folder.value = 'folder';
+  elements.folder.listeners.change();
+  elements.libraryQuery.value = '其他库';
+  elements.libraryQuery.listeners.input();
+  await elements.findByName.listeners.click();
+  elements.libraryQuery.value = 'known-id=';
+  await elements.findById.listeners.click();
+  assert.equal(elements.library.value, 'library');
+  assert.equal(elements.folder.value, 'folder');
+  assert.ok(elements.library.options.some(option => option.value === 'known-id=' && /ID/.test(option.textContent)));
+  assert.deepEqual(requests.filter(r=>r.action==='lookupLibrary').map(r=>r.id), ['known-id=']);
+  assert.equal(requests.some(r=>r.action==='startUpload'), false);
+});
+
+test('a library whose folders cannot be listed can still be explicitly selected at its root', async () => {
+  const { elements, requests } = await openPopup({ listFolders: { ok:false, error:'目录读取被拒绝' } }, 'https://example.org/story');
+  assert.equal(elements.saveLink.disabled, true);
+  assert.match(elements.status.textContent, /无法列出子文件夹/);
+  elements.folder.value = '/';
+  elements.folder.listeners.change();
+  await elements.saveLink.listeners.click();
+  assert.equal(requests.find(r=>r.action==='startUpload').folderId, '');
 });
 
 test('a CNKI detail page can be saved as a link when no PDF entry point is available', async () => {

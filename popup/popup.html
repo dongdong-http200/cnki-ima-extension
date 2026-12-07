@@ -14,6 +14,16 @@
     <p id="pdfNote" class="label" hidden></p>
     <label for="library">目标知识库</label>
     <select id="library" disabled><option>正在加载…</option></select>
+    <details class="library-search">
+      <summary>查找其他知识库</summary>
+      <label for="libraryQuery">知识库名称或 OpenAPI ID</label>
+      <input id="libraryQuery" type="text" maxlength="512" autocomplete="off" spellcheck="false">
+      <div class="library-search-actions">
+        <button id="findByName" type="button" disabled>按名称查找</button>
+        <button id="findById" type="button" disabled>按 ID 查找</button>
+      </div>
+    </details>
+    <p id="libraryMessage" class="label" role="status"></p>
     <label for="folder">存放位置</label>
     <select id="folder" disabled><option>请先选择知识库</option></select>
     <label for="pdfLayout">网页 PDF 排版</label>

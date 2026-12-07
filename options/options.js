@@ -19,7 +19,7 @@ saveEl.addEventListener('click', async () => {
     const client = Ima.createImaClient({ clientId: imaClientId, apiKey: imaApiKey });
     const libraries = await client.listLibraries();
     await chrome.storage.local.set({ imaClientId, imaApiKey });
-    resultEl.textContent = `连接成功，凭证已保存。可写入知识库 ${libraries.length} 个。`;
+    resultEl.textContent = `连接成功，凭证已保存。已发现 ${libraries.length} 个知识库，保存时由 ima 校验写入权限。`;
   } catch (error) {
     resultEl.textContent = `凭证未保存。${error.message}`;
   } finally {

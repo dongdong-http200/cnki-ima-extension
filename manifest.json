@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "知网PDF和网页入ima",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "将网页转为 PDF，或将网页链接及知网原始 PDF 保存到所选 ima 知识库及文件夹",
   "icons": {
     "16": "icons/ima-16.png",

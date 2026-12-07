@@ -1,6 +1,10 @@
 const articleEl = document.getElementById('article');
 const pdfNoteEl = document.getElementById('pdfNote');
 const libraryEl = document.getElementById('library');
+const libraryQueryEl = document.getElementById('libraryQuery');
+const findByNameEl = document.getElementById('findByName');
+const findByIdEl = document.getElementById('findById');
+const libraryMessageEl = document.getElementById('libraryMessage');
 const folderEl = document.getElementById('folder');
 const pdfLayoutEl = document.getElementById('pdfLayout');
 const uploadEl = document.getElementById('upload');
@@ -8,6 +12,7 @@ const savePagePdfEl = document.getElementById('savePagePdf');
 const saveLinkEl = document.getElementById('saveLink');
 const statusEl = document.getElementById('status');
 const rootFolder = '/';
+const librariesById = new Map();
 let tabId;
 let page;
 let article;
@@ -15,6 +20,7 @@ let currentJob;
 let librariesReady = false;
 let foldersReady = false;
 let submitting = false;
+let findingLibrary = false;
 let folderRequest = 0;
 
 function status(message, kind = '') {
@@ -26,6 +32,9 @@ function updateControls() {
   const locked = submitting || currentJob?.state === 'running';
   const canSave = !locked && foldersReady && !!folderEl.value;
   libraryEl.disabled = locked || !librariesReady;
+  libraryQueryEl.disabled = locked || !page || findingLibrary;
+  findByNameEl.disabled = libraryQueryEl.disabled || !libraryQueryEl.value?.trim();
+  findByIdEl.disabled = findByNameEl.disabled;
   folderEl.disabled = locked || !foldersReady;
   pdfLayoutEl.disabled = locked || !page;
   uploadEl.hidden = !article;
@@ -39,6 +48,46 @@ async function call(action, fields = {}) {
   const result = await chrome.runtime.sendMessage({ action, ...fields });
   if (!result?.ok) throw new Error(result?.error || '扩展后台没有响应，请重新打开扩展。');
   return result.data;
+}
+
+function addLibraryOptions(libraries) {
+  const selected = libraryEl.value;
+  for (const library of libraries) {
+    const previous = librariesById.get(library.id);
+    const access = previous?.access === 'confirmed' ? previous.access : library.access;
+    librariesById.set(library.id, { ...previous, ...library, access });
+  }
+  const choices = [...librariesById.values()];
+  const names = new Map();
+  for (const { name } of choices) names.set(name, (names.get(name) || 0) + 1);
+  libraryEl.replaceChildren(new Option('请选择知识库', ''));
+  for (const { id, name, access, role } of choices) {
+    const suffix = names.get(name) > 1 ? ` · ID ${id.slice(-8)}` : '';
+    const indicator = access === 'verify' ? `（${role ? role + '，' : ''}待校验）` : '';
+    libraryEl.add(new Option(name + suffix + indicator, id));
+  }
+  if (librariesById.has(selected)) libraryEl.value = selected;
+  librariesReady = Boolean(choices.length);
+}
+
+async function findLibrary(byId) {
+  const query = libraryQueryEl.value.trim();
+  if (!query || libraryQueryEl.disabled) return;
+  findingLibrary = true;
+  updateControls();
+  libraryMessageEl.textContent = '正在向 ima 查询…';
+  try {
+    const libraries = byId ? [await call('lookupLibrary', { id: query })] :
+      await call('searchLibraries', { query });
+    if (!libraries.length) throw new Error('ima 未找到该知识库，可试用 OpenAPI 知识库 ID。');
+    addLibraryOptions(libraries);
+    libraryMessageEl.textContent = `找到 ${libraries.length} 个知识库，可在目标列表中选择。`;
+  } catch (error) {
+    libraryMessageEl.textContent = error.message;
+  } finally {
+    findingLibrary = false;
+    updateControls();
+  }
 }
 
 function showJob(job) {
@@ -70,8 +119,9 @@ async function loadFolders(preferredFolder) {
     foldersReady = true;
   } catch (error) {
     if (requestId !== folderRequest) return;
-    folderEl.replaceChildren(new Option('文件夹不可用', ''));
-    status(error.message, 'error');
+    folderEl.replaceChildren(new Option('请选择存放位置', ''), new Option('根目录', rootFolder));
+    foldersReady = true;
+    status(`无法列出子文件夹，可选择根目录。 ${error.message}`, 'error');
   }
   updateControls();
 }
@@ -103,17 +153,18 @@ async function init() {
   catch (error) { status(error.message, 'error'); }
   try {
     const libraries = await call('listLibraries');
-    if (!libraries.length) throw new Error('ima 中没有可写入的知识库');
-    libraryEl.replaceChildren(new Option('请选择知识库', ''));
-    for (const library of libraries) libraryEl.add(new Option(library.name, library.id));
-    librariesReady = true;
+    addLibraryOptions(libraries);
+    if (!librariesReady) libraryMessageEl.textContent = '列表没有可见的知识库，可按名称或 OpenAPI ID 查找。';
     const retry = currentJob && currentJob.state !== 'success' && libraries.some(library => library.id === currentJob.knowledgeBaseId);
-    if (retry) libraryEl.value = currentJob.knowledgeBaseId;
-    else if (libraries.length === 1) libraryEl.value = libraries[0].id;
+    if (!libraryEl.value) {
+      if (retry) libraryEl.value = currentJob.knowledgeBaseId;
+      else if (librariesById.size === 1 && libraries.length === 1) libraryEl.value = libraries[0].id;
+    }
     if (retry && currentJob.layout === 'reader') pdfLayoutEl.value = 'reader';
-    await loadFolders(retry ? currentJob.folderId : undefined);
+    if (!folderRequest) await loadFolders(retry ? currentJob.folderId : undefined);
+    else updateControls();
   } catch (error) {
-    libraryEl.replaceChildren(new Option('知识库不可用', ''));
+    if (!librariesReady) libraryEl.replaceChildren(new Option('知识库列表不可用', ''));
     status(error.message, 'error');
     updateControls();
   }
@@ -128,7 +179,7 @@ async function savePage(kind) {
   const source = kind === 'pdf' ? article : page;
   const button = kind === 'pdf' ? uploadEl : kind === 'pagePdf' ? savePagePdfEl : saveLinkEl;
   if (!source || button.disabled) return;
-  const destination = `${libraryEl.selectedOptions[0].textContent} / ${folderEl.selectedOptions[0].textContent}`;
+  const destination = `${librariesById.get(libraryEl.value).name} / ${folderEl.selectedOptions[0].textContent}`;
   const layout = kind === 'pagePdf' ? pdfLayoutEl.value : undefined;
   submitting = true;
   updateControls();
@@ -147,6 +198,12 @@ async function savePage(kind) {
 }
 
 libraryEl.addEventListener('change', () => loadFolders());
+libraryQueryEl.addEventListener('input', updateControls);
+findByNameEl.addEventListener('click', () => findLibrary(false));
+findByIdEl.addEventListener('click', () => findLibrary(true));
+libraryQueryEl.addEventListener('keydown', event => {
+  if (event.key === 'Enter') void findLibrary(false);
+});
 folderEl.addEventListener('change', updateControls);
 uploadEl.addEventListener('click', () => savePage('pdf'));
 pdfLayoutEl.addEventListener('change', updateControls);

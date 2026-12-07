@@ -1,4 +1,19 @@
 const API_BASE = 'https://ima.qq.com/openapi/wiki/v1/';
+const PERMISSION_DENIED = new Set([403, 110030, 220030]);
+
+function normalizeLibrary(row, access, fallbackId) {
+  const id = [row?.id, row?.kb_id, row?.knowledge_base_id, fallbackId]
+    .find(value => typeof value === 'string' && value.trim());
+  const name = [row?.name, row?.kb_name].find(value => typeof value === 'string' && value.trim());
+  if (!id || !name) return null;
+  const role = typeof row?.role_type === 'string' ? row.role_type.trim() : '';
+  return { id, name: name.trim(), access, ...(role ? { role } : {}) };
+}
+
+function libraryPermissionError(code, detail) {
+  const reason = typeof detail === 'string' && detail.trim() ? ` ${detail.trim()}` : '';
+  return new Error(`ima 拒绝此知识库操作（代码 ${code}）。请核对所选知识库及文件夹的权限。${reason}`);
+}
 
 function normalizeWebUrl(value) {
   try {
@@ -37,7 +52,7 @@ function createImaClient(credentials, fetchImpl = fetch) {
       throw new Error('ima 认证失败（HTTP 401）。请在扩展设置中核对 Client ID 和 API Key，并重新测试连接。');
     }
     if (response.status === 403) {
-      throw new Error('ima 拒绝了请求（HTTP 403）。请核对接口权限和目标知识库的访问权限。');
+      throw libraryPermissionError(403);
     }
     if (writesToLibrary && (response.status === 408 || response.status >= 500)) {
       throw new Error(`ima 保存响应异常（HTTP ${response.status}）。请先核对知识库，再重试。`);
@@ -48,20 +63,66 @@ function createImaClient(credentials, fetchImpl = fetch) {
       if (writesToLibrary) throw new Error('未能确认 ima 的保存结果。请先核对知识库，再重试。');
       throw new Error('ima 接口返回了无法识别的数据，请稍后重试。');
     });
+    if (PERMISSION_DENIED.has(Number(result.code))) throw libraryPermissionError(result.code, result.msg);
     if (result.code !== 0) throw new Error(result.msg || `ima ${action} 错误：${result.code}`);
     return result.data || {};
   }
 
-  async function listLibraries() {
-    const libraries = [];
+  async function listLibraryPages(action, field, limit, params = {}) {
+    const rows = [];
+    const seen = new Set(['']);
     let cursor = '';
-    for (let page = 0; page < 20; page++) {
-      const data = await request('get_addable_knowledge_base_list', { cursor, limit: 50 });
-      libraries.push(...(data.addable_knowledge_base_list || []));
-      if (data.is_end || !data.next_cursor || data.next_cursor === cursor) break;
+    for (let page = 0; page < 100; page++) {
+      const data = await request(action, { ...params, cursor, limit });
+      if (!Array.isArray(data[field])) throw new Error('ima 返回的知识库列表格式异常。');
+      rows.push(...data[field]);
+      if (data.is_end === true || (data.is_end === undefined && !data.next_cursor)) return rows;
+      if (typeof data.next_cursor !== 'string' || !data.next_cursor || seen.has(data.next_cursor)) {
+        throw new Error('ima 知识库列表分页不完整，请重新打开扩展。');
+      }
       cursor = data.next_cursor;
+      seen.add(cursor);
     }
-    return libraries;
+    throw new Error('ima 知识库列表过长，请按库名或 OpenAPI ID 查找。');
+  }
+
+  async function listLibraries() {
+    const [addable, visible] = await Promise.allSettled([
+      listLibraryPages('get_addable_knowledge_base_list', 'addable_knowledge_base_list', 50),
+      listLibraryPages('search_knowledge_base', 'info_list', 20, { query: '' }),
+    ]);
+    const libraries = new Map();
+    for (const row of addable.value ?? []) {
+      const library = normalizeLibrary(row, 'confirmed');
+      if (library) libraries.set(library.id, library);
+    }
+    for (const row of visible.value ?? []) {
+      const library = normalizeLibrary(row, 'verify');
+      if (!library) continue;
+      const confirmed = libraries.get(library.id);
+      libraries.set(library.id, confirmed ? { ...library, ...confirmed } : library);
+    }
+    if (!libraries.size) {
+      if (addable.status === 'rejected') throw addable.reason;
+      if (visible.status === 'rejected') throw visible.reason;
+    }
+    return [...libraries.values()];
+  }
+
+  async function searchLibraries(query) {
+    if (typeof query !== 'string' || !query.trim()) throw new Error('请输入知识库名称。');
+    const rows = await listLibraryPages('search_knowledge_base', 'info_list', 20, { query: query.trim() });
+    return rows.map(row => normalizeLibrary(row, 'verify')).filter(Boolean);
+  }
+
+  async function lookupLibrary(value) {
+    const id = typeof value === 'string' ? value.trim() : '';
+    if (!id || id.length > 512 || /\s/u.test(id)) throw new Error('请输入有效的 OpenAPI 知识库 ID。');
+    const { infos } = await request('get_knowledge_base', { ids: [id] });
+    const row = infos && Object.hasOwn(infos, id) ? infos[id] : null;
+    const library = normalizeLibrary(row, 'verify', id);
+    if (!library || library.id !== id) throw new Error('ima 未返回该知识库，请核对 OpenAPI ID 和访问权限。');
+    return library;
   }
 
   async function listFolders(knowledgeBaseId) {
@@ -143,12 +204,13 @@ function createImaClient(credentials, fetchImpl = fetch) {
     });
     const item = results?.[link];
     if (typeof item?.ret_code !== 'number') throw new Error('ima 未返回这条链接的导入结果。请先核对知识库，再重试。');
+    if (PERMISSION_DENIED.has(item.ret_code)) throw libraryPermissionError(item.ret_code, item.err_msg || item.msg);
     if (item.ret_code !== 0) throw new Error(`ima 未能导入网页链接（代码 ${item.ret_code}）。`);
     if (!item.media_id) throw new Error('ima 未返回网页条目。请先核对知识库，再重试。');
     return item.media_id;
   }
 
-  return { request, listLibraries, listFolders, uploadPdf, importWebLink };
+  return { request, listLibraries, searchLibraries, lookupLibrary, listFolders, uploadPdf, importWebLink };
 }
 const imaApi = { createImaClient, normalizeWebUrl };
 if (typeof module !== 'undefined') module.exports = imaApi;
